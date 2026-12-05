@@ -198,7 +198,6 @@ const mapUserToDb = u => ({
   id: u.id,
   name: u.name,
   email: u.email,
-  phone: '',
   pw: u.pw,
   role: u.role || 'user',
   photo: u.photo || '',
@@ -213,6 +212,11 @@ const mapItemFromDb = r => ({
   stock: Number(r.stock ?? 0)
 });
 
+const requestQuantity = request => {
+  const quantity = Number(request.quantity);
+  return Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
+};
+
 const mapReqFromDb = r => ({
   id: r.id,
   no: Number(r.no),
@@ -220,6 +224,7 @@ const mapReqFromDb = r => ({
   uname: r.uname,
   item: r.item,
   itemId: r.item_id != null ? Number(r.item_id) : null,
+  quantity: requestQuantity(r),
   due: r.due,
   at: Number(r.at),
   status: r.status,
@@ -448,7 +453,10 @@ const items = () => state.items;
 const reqs = () => state.requests;
 
 const cartKey = () => 'cbh_cart_' + (me ? me.id : 'guest');
-const getCart = () => ls.get(cartKey(), []);
+const getCart = () => {
+  const cart = ls.get(cartKey(), []);
+  return Array.isArray(cart) ? Array.from(new Set(cart.map(Number).filter(Number.isInteger))) : [];
+};
 const setCart = c => ls.set(cartKey(), c);
 
 const setFlash = (type, text) => {
@@ -648,7 +656,9 @@ const isStrongPassword = password =>
   Object.values(passwordRequirements(password)).every(Boolean);
 
 async function logReq(r, st) {
-  await addLog(`Request #${r.no || '—'} — ${String(r.item || '').toUpperCase()} → STATUS: ${LAB[st] || st.toUpperCase()}`);
+  const quantity = requestQuantity(r);
+  const quantityLabel = quantity > 1 ? ` × ${quantity}` : '';
+  await addLog(`Request #${r.no || '—'} — ${String(r.item || '').toUpperCase()}${quantityLabel} → STATUS: ${LAB[st] || st.toUpperCase()}`);
 }
 
 async function syncOverdue() {
@@ -686,6 +696,7 @@ function loginView() {
       </div>
       <div class="auth-actions"><button class="link" type="button" data-go="forgot">Forgot password?</button></div>
       ${errorMessage}
+      ${unconfirmedEmail ? `<p class="tag">Haven't received the confirmation email at <b>${esc(unconfirmedEmail)}</b>?</p><button class="link" type="button" data-act="resend-confirm" ${busy ? 'disabled' : ''}>${busy ? 'Sending...' : 'Resend verification email'}</button>` : ''}
       <button class="btn" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Logging in...' : 'Log in'}</button>
     </form>
     <p class="auth-footer">Don't have an account? <button class="link" type="button" data-go="signup">Sign up</button></p>
@@ -808,22 +819,19 @@ function homeView() {
 function piecesView() {
   const qLower = query.trim().toLowerCase();
   const list = items().filter(i => i.name.toLowerCase().includes(qLower));
-  const cart = getCart();
   return navHTML() + `<div class="card pieces-card">${dbBannerHTML()}${noticeHTML()}${flashHTML()}
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
       <h3>Available Pieces ${query.trim() ? `<span class="tag">— results for "${esc(query.trim())}"</span>` : ''}</h3>
       ${query.trim() ? `<button class="btn sm" type="button" data-act="clear-search">Clear search</button>` : ''}
     </div>
     <div class="grid">${list.map(i => {
-      const inCart = cart.includes(i.id);
-      const disabled = !i.stock || inCart || busy;
       return `<div class="item">
         <div>
           <div class="e">${ic(iconOf(i))}</div>
           <b>${esc(i.name)}</b>
           <div class="tag">${i.stock > 0 ? `${i.stock} available` : 'Out of stock'}</div>
         </div>
-        <button class="btn sm" type="button" data-add="${i.id}" ${disabled ? 'disabled' : ''}>${inCart ? 'In list' : i.stock > 0 ? 'Add to list' : 'Out of stock'}</button>
+        <button class="btn sm" type="button" data-add="${i.id}">Add to list</button>
       </div>`;
     }).join('') || '<p>No equipment found matching your search.</p>'}</div>
   </div>`;
@@ -841,11 +849,11 @@ function cartView() {
     <h3>My Borrow List</h3>
     ${validCartItems.length ? `<div class="tablewrap"><table>
       ${validCartItems.map(i => `<tr>
-        <td>${ic(iconOf(i), 20)} ${esc(i.name)} ${i.stock < 1 ? '<span class="pill Declined">Out of stock</span>' : `<span class="tag">(${i.stock} available)</span>`}</td>
-        <td class="right"><button class="btn sm red" type="button" data-rm="${i.id}">Remove</button></td>
+        <td class="borrow-item">${ic(iconOf(i), 20)} <b>${esc(i.name)}</b> <span class="available">(${i.stock} available)</span></td>
+        <td class="right"><button class="btn sm remove-item" type="button" data-rm="${i.id}">Remove</button></td>
       </tr>`).join('')}
     </table></div>
-    ${hasUnavailable ? '<p class="tag" style="color:#9a2b2b">Remove out-of-stock items before submitting your request.</p>' : ''}
+    ${hasUnavailable ? '<p class="tag" style="color:#9a2b2b">An item in your list is out of stock. Remove it before submitting.</p>' : ''}
     <label class="tag" for="due">Return date</label>
     <input type="date" id="due" min="${min}" value="${min}">
     <button class="btn" type="button" data-act="checkout" ${busy || hasUnavailable ? 'disabled' : ''}>${busy ? 'Submitting...' : 'Submit borrow request'}</button>`
@@ -1206,11 +1214,16 @@ document.addEventListener('submit', async e => {
       if (!data.user) throw new Error('Supabase did not return an authenticated user.');
       attemptedAuthUser = data.user;
       await setAuthenticatedUser(data.user);
+      unconfirmedEmail = '';
       tab = 'overview';
       resolveRoute(true);
       await syncOverdue();
     } catch (err) {
       let message = err?.message || formatSupabaseError(err);
+      if (err?.code === 'email_not_confirmed' || /email not confirmed/i.test(message)) {
+        unconfirmedEmail = email;
+        message = `Please confirm your email address (${email}) using the verification link we sent.`;
+      }
       if (attemptedAuthUser && !me) {
         const { error: signOutError } = await supabase.auth.signOut();
         if (signOutError) {
@@ -1312,6 +1325,7 @@ document.addEventListener('submit', async e => {
       await addLog(`Account Registered: ${name} (${id}) as STUDENT`);
 
       signupPhoto = '';
+      unconfirmedEmail = needsEmailConfirm ? mail : '';
       setFlash(
         'ok',
         needsEmailConfirm
@@ -1776,9 +1790,16 @@ document.addEventListener('click', async e => {
     const c = getCart();
     const itemId = +d.add;
     const item = items().find(i => i.id === itemId);
-    if (item && item.stock > 0 && !c.includes(itemId)) {
+    if (!item) {
+      setFlash('bad', 'That equipment could not be found. Refresh the list and try again.');
+    } else if (item.stock < 1) {
+      setFlash('bad', `${esc(item.name)} is currently out of stock.`);
+    } else if (c.includes(itemId)) {
+      setFlash('ok', `${esc(item.name)} is already in your borrow list.`);
+    } else {
       c.push(itemId);
       setCart(c);
+      setFlash('ok', `${esc(item.name)} added to your borrow list.`);
     }
     render();
     return;
@@ -1812,9 +1833,16 @@ document.addEventListener('click', async e => {
         setFlash('bad', 'Your borrow list is empty.');
         return;
       }
-      const oos = chosen.find(it => it.stock < 1);
-      if (oos) {
-        setFlash('bad', `${esc(oos.name)} is currently out of stock. Remove it to continue.`);
+      if (chosen.length !== cart.length) {
+        setFlash('bad', 'Some equipment in your borrow list is no longer available. Remove it and try again.');
+        return;
+      }
+      const unavailable = chosen.find(item => item.stock < 1);
+      if (unavailable) {
+        setFlash(
+          'bad',
+          `${esc(unavailable.name)} is currently out of stock. Remove it to continue.`
+        );
         return;
       }
 
@@ -1826,6 +1854,7 @@ document.addEventListener('click', async e => {
         uname: me.name,
         item: it.name,
         itemId: it.id,
+        quantity: 1,
         due,
         at: Date.now(),
         status: 'Pending',
@@ -2044,19 +2073,20 @@ document.addEventListener('click', async e => {
       }
       const it = state.items.find(i => i.id === q.itemId);
       const prev = stOf(q);
+      const quantity = requestQuantity(q);
 
       if (st === 'Approved') {
-        if (!it || it.stock < 1) {
-          setFlash('bad', 'Not enough stock to approve this request.');
+        if (!it || it.stock < quantity) {
+          setFlash('bad', `Not enough stock to approve this request. ${quantity} requested; ${it?.stock ?? 0} available.`);
           return;
         }
-        it.stock--;
+        it.stock -= quantity;
         q.stockReserved = true;
       } else if (st === 'Declined' && (q.stockReserved || prev === 'Approved')) {
-        if (it) it.stock++;
+        if (it) it.stock += quantity;
         q.stockReserved = false;
       } else if (st === 'Returned' && (q.stockReserved || prev === 'Borrowed' || prev === 'Overdue')) {
-        if (it) it.stock++;
+        if (it) it.stock += quantity;
         q.stockReserved = false;
       }
 

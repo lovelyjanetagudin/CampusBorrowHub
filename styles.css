@@ -75,6 +75,27 @@ body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--jade-dark) var(--jade-soft);
+}
+
+#app.wrap:not(.auth-shell) > .card:not(.nav)::-webkit-scrollbar {
+  width: 10px;
+}
+
+#app.wrap:not(.auth-shell) > .card:not(.nav)::-webkit-scrollbar-track {
+  background: var(--jade-soft);
+  border-radius: 999px;
+}
+
+#app.wrap:not(.auth-shell) > .card:not(.nav)::-webkit-scrollbar-thumb {
+  background: var(--jade-dark);
+  border: 2px solid var(--jade-soft);
+  border-radius: 999px;
+}
+
+#app.wrap:not(.auth-shell) > .card:not(.nav)::-webkit-scrollbar-thumb:hover {
+  background: var(--jade);
 }
 
 .card {
@@ -175,6 +196,19 @@ textarea:focus {
 
 .btn.red:hover:not(:disabled) {
   background: #f5bcbc;
+  color: var(--ink);
+}
+
+.btn.remove-item {
+  min-width: 90px;
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--pink);
+  color: var(--ink);
+}
+
+.btn.remove-item:hover:not(:disabled) {
+  background: var(--pink2);
   color: var(--ink);
 }
 
@@ -421,6 +455,17 @@ textarea:focus {
   font-size: 0.7rem;
   border-radius: 10px;
   padding: 1px 6px;
+}
+
+.borrow-item .ic {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.available {
+  margin-left: 5px;
+  color: var(--muted);
+  font-size: 0.9em;
 }
 
 .home-card {
